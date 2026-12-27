@@ -540,5 +540,9 @@ func (f *file) decodeTrack(t *track, want int) ([]*hevc.Picture, error) {
 		out = out[:want]
 	}
 
+	if err := f.checkWhole(out); err != nil {
+		return nil, err
+	}
+
 	return out, nil
 }

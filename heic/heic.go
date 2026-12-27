@@ -88,6 +88,10 @@ import (
 // fall back on should test for this one rather than [ErrInvalid].
 var ErrUnsupported = errors.New("heic: unsupported image")
 
+// ErrCorrupt is returned with [Options.RefuseCorrupt] for a picture that was
+// decoded only in part.
+var ErrCorrupt = errors.New("heic: corrupt picture")
+
 // ErrNoThumbnail is returned when no item is linked to the primary image as
 // its thumbnail.
 var ErrNoThumbnail = errors.New("heic: no thumbnail")
@@ -134,6 +138,10 @@ type Options struct {
 	// AutoCorrect keeps the bitstream's full range over a colr box that says
 	// limited, as libheif's --auto-correct does; ColorInfo.FullRange reports it.
 	AutoCorrect bool
+	// RefuseCorrupt fails with ErrCorrupt on a picture that hevc marks as
+	// Corrupt, such as one whose slices end short of its last rows. It is
+	// otherwise returned with those rows blank.
+	RefuseCorrupt bool
 }
 
 func options(opts []Options) Options {
@@ -152,6 +160,7 @@ type file struct {
 	maxFrames      int
 	threads        int
 	autoCorrect    bool
+	refuseCorrupt  bool
 }
 
 // workers is how many goroutines a grid may use, never more than it has tiles.
@@ -540,7 +549,20 @@ func (f *file) decodeItem(dec *itemDecoder, it *item) (*hevc.Picture, error) {
 		return nil, ErrInvalid
 	}
 
+	if err := f.checkWhole(out[:1]); err != nil {
+		return nil, err
+	}
+
 	return out[0], nil
+}
+
+// checkWhole refuses pictures decoded in part when the caller asks for that.
+func (f *file) checkWhole(pics []*hevc.Picture) error {
+	if f.refuseCorrupt && slices.ContainsFunc(pics, func(p *hevc.Picture) bool { return p.Corrupt }) {
+		return ErrCorrupt
+	}
+
+	return nil
 }
 
 func wrap(err error) error {
@@ -643,6 +665,7 @@ func decode(r io.Reader, opts ...Options) (image.Image, ColorInfo, error) {
 	f.frameSizeLimit = o.FrameSizeLimit
 	f.threads = o.Threads
 	f.autoCorrect = o.AutoCorrect
+	f.refuseCorrupt = o.RefuseCorrupt
 
 	return f.decodeStill(o)
 }
@@ -670,6 +693,7 @@ func DecodeThumbnail(r io.Reader, opts ...Options) (image.Image, error) {
 	f.frameSizeLimit = o.FrameSizeLimit
 	f.threads = o.Threads
 	f.autoCorrect = o.AutoCorrect
+	f.refuseCorrupt = o.RefuseCorrupt
 
 	img, _, err := f.decodeItemImage(it, o)
 
@@ -715,6 +739,7 @@ func DecodeAll(r io.Reader, opts ...Options) (*HEIC, error) {
 	f.maxFrames = o.MaxFrames
 	f.threads = o.Threads
 	f.autoCorrect = o.AutoCorrect
+	f.refuseCorrupt = o.RefuseCorrupt
 
 	if f.movie != nil {
 		seq, err := f.decodeSequence(o, 0)
