@@ -30,6 +30,16 @@ for _, nal := range nals {
 }
 ```
 
+`heic.DecodeStrips` hands a large image over some rows at a time instead of returning it whole, which
+for a photo stored as a grid of tiles takes a small part of the memory:
+
+```go
+err := heic.DecodeStrips(r, 128, func(s heic.Strip) error {
+    draw.Draw(dst, s.Image.Bounds(), s.Image, s.Image.Bounds().Min, draw.Src)
+    return nil
+})
+```
+
 ### Encoding
 
 `heic.Encode` writes any image as a HEIC still, keeping alpha as the auxiliary item of
