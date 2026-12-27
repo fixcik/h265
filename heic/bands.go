@@ -2,6 +2,7 @@ package heic
 
 import (
 	"image"
+	"math"
 	"slices"
 	"sync"
 
@@ -66,7 +67,7 @@ func (f *file) decodeBands(it *item, o Options) (image.Image, ColorInfo, error) 
 
 		var err error
 
-		b.canvas, err = f.newCanvas(it, b.grid, nil, ci, o, clapped)
+		b.canvas, err = f.newCanvas(it, b.grid, nil, ci, o, clapped, math.MaxInt)
 
 		return b.grid, err
 	}
@@ -75,7 +76,7 @@ func (f *file) decodeBands(it *item, o Options) (image.Image, ColorInfo, error) 
 		return nil, ci, err
 	}
 
-	return b.canvas.image(), ci, nil
+	return b.canvas.image(b.canvas.layout.h), ci, nil
 }
 
 // place copies tile i into its band, and draws the bands that completes.
@@ -139,7 +140,7 @@ func (b *bands) draw(pic *hevc.Picture) {
 	pic.CropX, pic.CropY = b.grid.CropX, y-top+bandLead
 	pic.CropW = b.grid.CropW
 
-	b.canvas.draw(pic, nil, max(from-y, 0), min(to-y, b.grid.CropH))
+	b.canvas.draw(pic, nil, image.Rect(0, from-y, b.grid.CropW, to-y))
 
 	pic.CropX, pic.CropY = 0, pic.Height-bandLead
 	blit(b.lead, pic, b.g, 0, pic.Width+1, bandLead, 0)

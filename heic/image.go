@@ -151,12 +151,13 @@ func planar(pic, alpha *hevc.Picture) (image.Image, bool) {
 	return &image.NYCbCrA{YCbCr: yc, A: ay.p8, AStride: ay.stride}, true
 }
 
-// rowConverter converts pictures of one format and width to RGB.
+// rowConverter converts pictures of one format to RGB.
 type rowConverter struct {
-	cs, as    *colorState
-	outDepth  int
-	rgb, aRow []uint16
-	pix       []uint8
+	cs, as *colorState
+	// w is the width the scratch is prepared for.
+	w, outDepth int
+	rgb, aRow   []uint16
+	pix         []uint8
 }
 
 // newRowConverter takes the format from pic and alpha and leaves their planes.
@@ -171,10 +172,6 @@ func newRowConverter(pic, alpha *hevc.Picture, ci ColorInfo) (*rowConverter, err
 		return nil, ErrUnsupported
 	}
 
-	w := pic.CropW
-
-	cs.prepare(w)
-
 	if cs.fastRow(outDepth) {
 		cs.consts = cs.rowConsts()
 
@@ -185,35 +182,51 @@ func newRowConverter(pic, alpha *hevc.Picture, ci ColorInfo) (*rowConverter, err
 		}
 	}
 
-	var as *colorState
+	c := &rowConverter{cs: cs, outDepth: outDepth}
 
 	if alpha != nil {
-		if alpha.CropW != w || alpha.CropH != pic.CropH {
+		if alpha.CropW != pic.CropW || alpha.CropH != pic.CropH {
 			return nil, ErrUnsupported
 		}
 
-		as = alphaState(alpha, outDepth, true)
-		as.prepare(w)
+		c.as = alphaState(alpha, outDepth, true)
 	}
 
-	rgb := make([]uint16, 3*w)
-	aRow := make([]uint16, w)
+	c.prepare(pic.CropW)
 
-	if as == nil {
-		for x := range aRow {
-			aRow[x] = uint16(cs.outMax)
-		}
+	return c, nil
+}
+
+// prepare sizes the scratch for rows of w pixels.
+func (c *rowConverter) prepare(w int) {
+	if c.w == w {
+		return
 	}
 
-	return &rowConverter{cs: cs, as: as, outDepth: outDepth, rgb: rgb, aRow: aRow}, nil
+	c.w = w
+	c.cs.prepare(w)
+	c.rgb = make([]uint16, 3*w)
+	c.aRow = make([]uint16, w)
+
+	if c.as != nil {
+		c.as.prepare(w)
+
+		return
+	}
+
+	for x := range c.aRow {
+		c.aRow[x] = uint16(c.cs.outMax)
+	}
 }
 
 // convert returns the pixels of pic, which last until the next call.
 func (c *rowConverter) convert(pic, alpha *hevc.Picture) []uint8 {
-	cs, as, rgb, aRow := c.cs, c.as, c.rgb, c.aRow
-
 	y, cb, cr := views(pic)
 	w, h := y.w, y.h
+
+	c.prepare(w)
+
+	cs, as, rgb, aRow := c.cs, c.as, c.rgb, c.aRow
 	size := c.outDepth / 2
 
 	if n := w * h * size; cap(c.pix) < n {

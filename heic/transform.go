@@ -46,6 +46,33 @@ func (l *layout) mirror(axis int) {
 	l.stepX.X, l.stepY.X = -l.stepX.X, -l.stepY.X
 }
 
+// sweep is the way across the picture that the rows of the image take from its
+// first to its last: along the columns of a turned one, and back from the end.
+func (l *layout) sweep() (columns, back bool) {
+	if l.stepX.X == 0 {
+		return true, l.stepX.Y < 0
+	}
+
+	return false, l.stepY.Y < 0
+}
+
+// source is the part of the picture shown in the rows from up to to.
+func (l *layout) source(from, to int) image.Rectangle {
+	columns, back := l.sweep()
+	if back {
+		from, to = l.h-to, l.h-from
+	}
+
+	r := l.crop
+	if columns {
+		r.Min.X, r.Max.X = l.crop.Min.X+from, l.crop.Min.X+to
+	} else {
+		r.Min.Y, r.Max.Y = l.crop.Min.Y+from, l.crop.Min.Y+to
+	}
+
+	return r
+}
+
 // cropRect derives the clean aperture rectangle, in fractions throughout.
 func cropRect(clap *[8]uint32, w, h int) (int, int, int, int, bool) {
 	widthN, widthD := int64(int32(clap[0])), int64(int32(clap[1]))

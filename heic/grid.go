@@ -12,6 +12,13 @@ type gridInfo struct {
 	w, h       int
 }
 
+// coveredBy reports whether tiles of a size make up the grid. 23008-12
+// 6.6.2.3.1 has them cover the canvas, and MIAF 7.3.11.4.2 has the last row and
+// column overlap it.
+func (g gridInfo) coveredBy(tw, th int) bool {
+	return tw*g.cols >= g.w && th*g.rows >= g.h && (g.cols-1)*tw < g.w && (g.rows-1)*th < g.h
+}
+
 func parseGrid(b []byte) (gridInfo, error) {
 	r := &reader{b: b}
 	r.u8()
@@ -178,10 +185,8 @@ func (f *file) decodeTiles(g gridInfo, tiles []uint32, b *bands) (*hevc.Picture,
 
 		defer p.Release()
 
-		// 23008-12 6.6.2.3.1 has the tiles cover the canvas, and MIAF
-		// 7.3.11.4.2 has the last row and column overlap it.
 		tw, th = p.CropW, p.CropH
-		if tw*g.cols < g.w || th*g.rows < g.h || (g.cols-1)*tw >= g.w || (g.rows-1)*th >= g.h {
+		if !g.coveredBy(tw, th) {
 			setErr(ErrInvalid)
 
 			return
@@ -298,11 +303,16 @@ func subsampling(chromaFormat int) (int, int) {
 // blit copies tile i of the grid into its place in out, which begins at row
 // top of it.
 func blit(out, p *hevc.Picture, g gridInfo, i, tw, th, top int) {
+	blitAt(out, p, i%g.cols*tw, i/g.cols*th-top, tw, th)
+}
+
+// blitAt copies the first tw by th samples of p to x, y in out, as far as they
+// fall inside it.
+func blitAt(out, p *hevc.Picture, x, y, tw, th int) {
 	sw, sh := subsampling(out.ChromaFormat)
-	row, col := i/g.cols, i%g.cols
 
 	for pl := range 3 {
-		sx, sy := col*tw, row*th-top
+		sx, sy := x, y
 		cw, ch := tw, th
 		ow, oh := out.Width, out.Height
 		ss, ds := p.StrideY, out.StrideY

@@ -604,14 +604,26 @@ func (f *file) decodeItemImage(it *item, o Options) (image.Image, ColorInfo, err
 		return f.decodeBands(it, o)
 	}
 
-	pic, err := f.decodeImage(it)
+	pic, alpha, clapped, err := f.decodePlanes(it)
 	if err != nil {
 		return nil, ColorInfo{}, err
 	}
 
-	clapped := f.clip(it, pic)
+	ci := f.colorInfo(it, pic)
 
-	var alpha *hevc.Picture
+	img, err := f.toImage(it, pic, alpha, ci, o, clapped)
+
+	return img, ci, err
+}
+
+// decodePlanes decodes an item and its alpha, and clips both.
+func (f *file) decodePlanes(it *item) (pic, alpha *hevc.Picture, clapped bool, err error) {
+	pic, err = f.decodeImage(it)
+	if err != nil {
+		return nil, nil, false, err
+	}
+
+	clapped = f.clip(it, pic)
 
 	// A grid's alpha is an auxiliary image of the grid itself, itself often a
 	// grid, as Apple writes it, or else the auxiliary images of its tiles.
@@ -622,18 +634,14 @@ func (f *file) decodeItemImage(it *item, o Options) (image.Image, ColorInfo, err
 	}
 
 	if err != nil {
-		return nil, ColorInfo{}, err
+		return nil, nil, false, err
 	}
 
 	if alpha != nil {
 		f.clip(it, alpha)
 	}
 
-	ci := f.colorInfo(it, pic)
-
-	img, err := f.toImage(it, pic, alpha, ci, o, clapped)
-
-	return img, ci, err
+	return pic, alpha, clapped, nil
 }
 
 // Decode reads a HEIC image as *image.NRGBA, or *image.NRGBA64 above 8 bits,
@@ -651,35 +659,43 @@ func DecodeColor(r io.Reader, opts ...Options) (image.Image, ColorInfo, error) {
 }
 
 func decode(r io.Reader, opts ...Options) (image.Image, ColorInfo, error) {
-	src, err := srcFor(r)
-	if err != nil {
-		return nil, ColorInfo{}, err
-	}
-
-	f, err := parse(src)
-	if err != nil {
-		return nil, ColorInfo{}, err
-	}
-
 	o := options(opts)
-	f.frameSizeLimit = o.FrameSizeLimit
-	f.threads = o.Threads
-	f.autoCorrect = o.AutoCorrect
-	f.refuseCorrupt = o.RefuseCorrupt
+
+	f, err := open(r, o)
+	if err != nil {
+		return nil, ColorInfo{}, err
+	}
 
 	return f.decodeStill(o)
 }
 
-// DecodeThumbnail reads the thumbnail of a HEIC image as *image.NRGBA, or
-// *image.NRGBA64 above 8 bits. It returns ErrNoThumbnail when the file
-// carries none.
-func DecodeThumbnail(r io.Reader, opts ...Options) (image.Image, error) {
+// open parses a file for the still image in it.
+func open(r io.Reader, o Options) (*file, error) {
 	src, err := srcFor(r)
 	if err != nil {
 		return nil, err
 	}
 
 	f, err := parse(src)
+	if err != nil {
+		return nil, err
+	}
+
+	f.frameSizeLimit = o.FrameSizeLimit
+	f.threads = o.Threads
+	f.autoCorrect = o.AutoCorrect
+	f.refuseCorrupt = o.RefuseCorrupt
+
+	return f, nil
+}
+
+// DecodeThumbnail reads the thumbnail of a HEIC image as *image.NRGBA, or
+// *image.NRGBA64 above 8 bits. It returns ErrNoThumbnail when the file
+// carries none.
+func DecodeThumbnail(r io.Reader, opts ...Options) (image.Image, error) {
+	o := options(opts)
+
+	f, err := open(r, o)
 	if err != nil {
 		return nil, err
 	}
@@ -688,12 +704,6 @@ func DecodeThumbnail(r io.Reader, opts ...Options) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-
-	o := options(opts)
-	f.frameSizeLimit = o.FrameSizeLimit
-	f.threads = o.Threads
-	f.autoCorrect = o.AutoCorrect
-	f.refuseCorrupt = o.RefuseCorrupt
 
 	img, _, err := f.decodeItemImage(it, o)
 
